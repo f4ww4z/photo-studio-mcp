@@ -110,9 +110,9 @@ def rotate(image: np.ndarray, angle: float, interpolation=cv2.INTER_LANCZOS4) ->
     return cv2.warpAffine(image, m, (w, h), flags=interpolation)
 
 
-def apply(image: np.ndarray, crop: Crop, scale: int = 1) -> np.ndarray:
+def apply(image: np.ndarray, crop: Crop, scale: float = 1) -> np.ndarray:
     """Straighten and cut an image that is `scale` times the size the crop was planned on."""
-    x0, y0, x1, y1 = (v * scale for v in crop.box)
+    x0, y0, x1, y1 = (round(v * scale) for v in crop.box)
     return rotate(image, crop.angle)[y0:y1, x0:x1].copy()
 
 

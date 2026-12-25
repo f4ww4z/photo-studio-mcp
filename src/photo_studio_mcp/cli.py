@@ -23,6 +23,8 @@ def parser() -> argparse.ArgumentParser:
     edit.add_argument("photos", nargs="+")
     edit.add_argument("-o", "--output-dir")
     edit.add_argument("--aspect", default="auto")
+    edit.add_argument("--look", default="editorial",
+                      help="editorial, natural, clean, warm or cinematic")
     edit.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
     edit.add_argument("--no-crop", action="store_true")
     edit.add_argument("--no-straighten", action="store_true")
@@ -82,7 +84,8 @@ def edit(args) -> int:
     for photo in args.photos:
         try:
             summary, _ = pipeline.edit(photo, args.output_dir, args.aspect, settings,
-                                       not args.no_crop, not args.no_straighten)
+                                       not args.no_crop, not args.no_straighten,
+                                       look=args.look)
             print(json.dumps(summary, indent=2))
         except Exception as e:  # keep going with the others
             failed += 1

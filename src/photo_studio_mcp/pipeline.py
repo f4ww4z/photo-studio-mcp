@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-from . import areas, crop, faces, grade, models
+from . import areas, crop, faces, grade, looks, models
 from .progress import report as progress
 
 SKIP_UPSCALE_FROM = 2400   # long side (px) from which no x2 upscale is done
@@ -206,7 +206,8 @@ def analyze(path: str) -> dict:
     settings, warnings = recommend(stats)
     small = sum(f.h < 40 for f in photo.faces)
     if small:
-        warnings.append(f"{small} face(s) are under 40 px high and cannot become truly sharp")
+        warnings.append(f"{small} face(s) are under 40 px high and hold little detail: they are "
+                        "sharpened, but will not stand up to zooming in")
     if max(h, w) < 1600:
         warnings.append("low-resolution source (often re-compressed by messaging apps); "
                         "ask for the original file if there is one")
@@ -219,7 +220,8 @@ def analyze(path: str) -> dict:
     }
 
 
-def _enhance(photo: Photo, sharpen_faces: bool, settings: dict) -> tuple[np.ndarray, list, dict]:
+def _enhance(photo: Photo, sharpen_faces: bool, settings: dict, look: str):
+    """Returns (picture, its scale relative to the source, face report, timing)."""
     t = time.perf_counter()
     restore(photo)
     timing = {"models_s": round(time.perf_counter() - t, 2)}
@@ -234,9 +236,11 @@ def _enhance(photo: Photo, sharpen_faces: bool, settings: dict) -> tuple[np.ndar
     timing["faces_s"] = round(time.perf_counter() - t, 2)
     t = time.perf_counter()
     progress(f"{photo.path.name}: grading")
-    result = grade.finish(layers, layers.compose(people), settings)
+    out = grade.output_scale(photo.faces, photo.scale, settings["output_scale"])
+    graded = grade.finish(layers, layers.compose(people), settings, look, photo.faces, photo.scale)
+    result = grade.deliver(graded, layers.le, photo.scale, out, settings["grain"])
     timing["grade_s"] = round(time.perf_counter() - t, 2)
-    return result, report, timing
+    return result, out, report, timing
 
 
 def _crop_info(plan: crop.Crop) -> dict:
@@ -245,12 +249,12 @@ def _crop_info(plan: crop.Crop) -> dict:
 
 
 def enhance(path: str, out: str | None = None, sharpen_faces: bool = True,
-            settings: dict | None = None):
+            settings: dict | None = None, look: str = "editorial"):
     """Returns (summary, preview JPEG)."""
-    P = grade.validate_settings(settings)
+    P = grade.validate_settings(settings, look)
     start = time.perf_counter()
     photo = load(path)
-    result, report, timing = _enhance(photo, sharpen_faces, P)
+    result, _, report, timing = _enhance(photo, sharpen_faces, P, look)
     directory = output_dir(photo.path, out)
     saved = save_new(result, directory, photo.path.stem + "_enhanced", photo.icc)
     jpeg = preview(photo.rgb, result)
@@ -258,8 +262,42 @@ def enhance(path: str, out: str | None = None, sharpen_faces: bool = True,
     timing["total_s"] = round(time.perf_counter() - start, 2)
     summary = {"source": str(photo.path), "enhanced": str(saved), "preview": str(shown),
                "size": [result.shape[1], result.shape[0]], "faces": report,
-               "settings_changed": settings or {}, "timing": timing, "warnings": photo.notes}
+               "look": look, "settings_changed": settings or {}, "timing": timing, "warnings": photo.notes}
     return summary, jpeg
+
+
+def compare_looks(path: str, out: str | None = None, settings: dict | None = None):
+    """One labelled sheet with the original and every look, to choose from."""
+    start = time.perf_counter()
+    for look in looks.LOOKS:
+        grade.validate_settings(settings, look)
+    photo = restore(load(path))
+    layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks)
+    people, _ = faces.sharpen(layers, photo.rgb, photo.clean, photo.faces, photo.scale,
+                              photo.patches)
+    picture = layers.compose(people)
+    h, w = photo.rgb.shape[:2]
+    size = (round(w * 640 / max(h, w)), round(h * 640 / max(h, w)))
+    tiles = []
+    for look in (None, *looks.LOOKS):
+        if look:
+            progress(f"{photo.path.name}: {look}")
+            graded = grade.finish(layers, picture, grade.validate_settings(settings, look), look,
+                                  photo.faces, photo.scale)
+            tile = (cv2.resize(graded, size, interpolation=cv2.INTER_AREA) * 255).round()
+            tile = tile.clip(0, 255).astype("u1")
+        else:
+            tile = cv2.resize(photo.rgb, size, interpolation=cv2.INTER_AREA)
+        label = np.full((34, size[0], 3), 255, "u1")
+        cv2.putText(label, look or "original", (8, 24), cv2.FONT_HERSHEY_SIMPLEX, .7, (0, 0, 0), 2)
+        tiles.append(np.vstack([label, tile]))
+    sheet = np.vstack([np.hstack(tiles[:3]), np.hstack(tiles[3:])])
+    data = io.BytesIO()
+    Image.fromarray(sheet).save(data, "JPEG", quality=88)
+    saved = write_new(data.getvalue(), output_dir(photo.path, out), photo.path.stem + "_looks")
+    return {"source": str(photo.path), "preview": str(saved),
+            "looks": {k: v["about"] for k, v in looks.LOOKS.items()},
+            "timing": {"total_s": round(time.perf_counter() - start, 2)}}, data.getvalue()
 
 
 def crop_only(path: str, aspect: str = "auto", straighten: bool = True, out: str | None = None):
@@ -279,9 +317,10 @@ def crop_only(path: str, aspect: str = "auto", straighten: bool = True, out: str
 
 
 def edit(path: str, out: str | None = None, aspect: str = "auto", settings: dict | None = None,
-         do_crop: bool = True, straighten: bool = True, preview_limit: int = 1400):
+         do_crop: bool = True, straighten: bool = True, preview_limit: int = 1400,
+         look: str = "editorial"):
     """Analyse the original, enhance, then crop."""
-    P = grade.validate_settings(settings)
+    P = grade.validate_settings(settings, look)
     if aspect != "auto" and aspect not in crop.ASPECTS:
         raise ValueError(f"aspect must be one of auto, {', '.join(crop.ASPECTS)}; got {aspect!r}")
     start = time.perf_counter()
@@ -290,14 +329,14 @@ def edit(path: str, out: str | None = None, aspect: str = "auto", settings: dict
     t = time.perf_counter()
     plan = crop.plan(photo.rgb, photo.faces, photo.masks, aspect, straighten) if do_crop else None
     crop_s = round(time.perf_counter() - t, 2)
-    result, report, timing = _enhance(photo, True, P)
+    result, out_scale, report, timing = _enhance(photo, True, P, look)
     directory = output_dir(photo.path, out)
     saved = save_new(result, directory, photo.path.stem + "_enhanced", photo.icc)
     summary = {"source": str(photo.path), "enhanced": str(saved), "faces": report,
-               "settings_changed": settings or {}, "warnings": photo.notes}
+               "look": look, "settings_changed": settings or {}, "warnings": photo.notes}
     final = result
     if plan:
-        final = crop.apply(result, plan, photo.scale)
+        final = crop.apply(result, plan, out_scale)
         summary["cropped"] = str(save_new(final, directory, photo.path.stem + "_cropped",
                                           photo.icc))
         summary["crop"] = _crop_info(plan)

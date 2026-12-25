@@ -25,12 +25,13 @@ JOBS = threading.Lock()  # one edit at a time: the models and caches are shared
 
 WORKFLOW = """\
 Photo editing workflow:
-1. analyze_photo first: read the warnings (small faces and soft sources cannot be fixed).
-2. edit_photo (or enhance_photo / crop_photo / edit_photos for a batch).
-3. LOOK at the returned preview (or open its `preview` file), and open the saved file for close-ups.
-4. Check every face is still the same person, and that text and screens are unchanged.
-5. Retune with settings={...} (small steps) and run again; outputs are never overwritten.
-6. Show the user the result before replacing or publishing anything.
+1. analyze_photo first: read the warnings (tiny faces and motion blur have limits).
+2. Choose one look for the whole set (compare_looks shows them all; default editorial).
+3. edit_photo (or enhance_photo / crop_photo / edit_photos for a batch).
+4. LOOK at the returned preview (or open its `preview` file), and open the saved file for close-ups.
+5. Check every face is still the same person, and that text and screens are unchanged.
+6. Retune with settings={...} (small steps) and run again; outputs are never overwritten.
+7. Show the user the result before replacing or publishing anything.
 Never add or regenerate face detail with generative tools, and leave on-screen text untouched.
 photo_guide() explains every setting and limit."""
 
@@ -77,19 +78,31 @@ def photo_guide() -> str:
 async def analyze_photo(path: str, ctx: Context | None = None) -> dict:
     """Step 1 of editing: inspect a photo without changing it. Returns size, areas, faces, cast
     and exposure, recommended settings and warnings (tell the user about limits, e.g. faces
-    under 40 px cannot become truly sharp). Then call edit_photo."""
+    under 40 px hold little detail). Then call edit_photo."""
     return await _work(ctx, "analyze", path)
 
 
 @mcp.tool(structured_output=False)
 async def enhance_photo(path: str, output_dir: str | None = None, sharpen_faces: bool = True,
-                        settings: dict | None = None, ctx: Context | None = None) -> list:
+                        settings: dict | None = None, look: str = "editorial",
+                        ctx: Context | None = None) -> list:
     """Area-aware enhancement with identity-checked face sharpening, no crop. Saves new files
     (default: an `enhanced` folder next to the source; nothing is ever overwritten) and returns a
-    before/after preview, also saved at `preview`. LOOK at it: faces must still be the same
+    before/after preview, also saved at `preview`. `look`: editorial (default), natural, clean, warm or cinematic.
+    LOOK at it: faces must still be the same
     people and text unchanged; show the user before replacing anything. Never follow up with
     generative face restoration. `settings` overrides grading values; see photo_guide."""
-    return _with_preview(await _work(ctx, "enhance", path, output_dir, sharpen_faces, settings))
+    return _with_preview(await _work(ctx, "enhance", path, output_dir, sharpen_faces, settings,
+                                     look))
+
+
+@mcp.tool(structured_output=False)
+async def compare_looks(path: str, output_dir: str | None = None, settings: dict | None = None,
+                        ctx: Context | None = None) -> list:
+    """One sheet showing a photo in every colour grading look (editorial, natural, clean, warm,
+    cinematic) next to the original. Use it when the user has not said what style they want, and
+    let them choose; then call edit_photo or edit_photos with that `look`."""
+    return _with_preview(await _work(ctx, "compare_looks", path, output_dir, settings))
 
 
 @mcp.tool(structured_output=False)
@@ -104,28 +117,32 @@ async def crop_photo(path: str, aspect: str = "auto", straighten: bool = True,
 @mcp.tool(structured_output=False)
 async def edit_photo(path: str, output_dir: str | None = None, aspect: str = "auto",
                      settings: dict | None = None, crop: bool = True,
-                     straighten: bool = True, ctx: Context | None = None) -> list:
-    """The full flow: analyse the original, enhance, then crop. Saves the full-frame enhanced
+                     straighten: bool = True, look: str = "editorial",
+                     ctx: Context | None = None) -> list:
+    """The full professional flow: correct colour and exposure, darken the background and lift
+    people (dodge and burn), grade colour, sharpen faces, crop, sharpen for output.
+    `look`: editorial (default), natural, clean, warm or cinematic. Saves the full-frame enhanced
     picture and the cropped one (never overwriting) and returns a before/after preview, also
     saved at `preview`. LOOK at it: every face must still be the same person, text and screens
     unchanged, nothing important cropped. Retune with `settings` if needed (see photo_guide) and
     show the user before replacing anything. Never add face detail with generative tools."""
     return _with_preview(await _work(ctx, "edit", path, output_dir, aspect, settings, crop,
-                                     straighten))
+                                     straighten, look=look))
 
 
 @mcp.tool(structured_output=False)
 async def edit_photos(paths: list[str], output_dir: str | None = None, aspect: str = "auto",
                       settings: dict | None = None, crop: bool = True,
-                      straighten: bool = True, ctx: Context | None = None) -> list:
-    """edit_photo for several files (use the same settings for one occasion); a failing file is
+                      straighten: bool = True, look: str = "editorial",
+                      ctx: Context | None = None) -> list:
+    """edit_photo for several files (use one look and the same settings per occasion); a failing file is
     reported and the rest carry on. Every result has a `preview` file: LOOK at each, check faces
     and text, and show the user before replacing anything."""
     summaries, images = [], []
     for path in paths:
         try:
             summary, jpeg = await _work(ctx, "edit", path, output_dir, aspect, settings, crop,
-                                        straighten, preview_limit=1000)
+                                        straighten, preview_limit=1000, look=look)
             if len(images) < MAX_BATCH_PREVIEWS:
                 summary["preview_number"] = len(images) + 1
                 images.append(Image(data=jpeg, format="jpeg"))

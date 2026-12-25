@@ -28,6 +28,10 @@ WEIGHTS = {
     "4xFaceUpDAT.safetensors": (
         "https://huggingface.co/Phips/4xFaceUpDAT/resolve/main/4xFaceUpDAT.safetensors",
         "1b2b269509ca58b99c282a4158fb05e58dfa87bb3453f00c0ad178c762c04c5a"),
+    "swinir_real_psnr.pth": (
+        "https://github.com/JingyunLiang/SwinIR/releases/download/v0.0/"
+        "003_realSR_BSRGAN_DFO_s64w8_SwinIR-M_x4_PSNR.pth",
+        "1fd8fed99684bd271db55563e4906d36459cf535446820053f7a1081d4781dc5"),
     "yunet.onnx": (
         "https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/"
         "face_detection_yunet/face_detection_yunet_2023mar.onnx",

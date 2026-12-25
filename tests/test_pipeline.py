@@ -33,6 +33,9 @@ def test_exif_orientation(tmp_path):
 
 def test_settings_defaults_and_override():
     assert grade.validate_settings(None) == grade.DEFAULTS
+    assert grade.validate_settings({"burn": .1}, "editorial")["burn"] == .1  # the user wins
+    with pytest.raises(ValueError, match="look must be"):
+        grade.validate_settings(None, "nope")
     assert grade.validate_settings({"contrast": 0})["contrast"] == 0.0
     assert set(grade.SETTINGS) == set(grade.DEFAULTS)
 
@@ -66,7 +69,9 @@ def test_grade_runs_on_synthetic_picture():
     masks["person"][30:] = 1
     layers = grade.prepare(source, big, big, masks)
     out = grade.finish(layers, layers.compose(layers.people), grade.DEFAULTS)
-    assert out.shape == big.shape and out.dtype == np.uint8
+    assert out.shape == big.shape and np.isfinite(out).all()
+    final = grade.deliver(out, layers.le, 2, 1.5, .5)
+    assert final.shape == (90, 120, 3) and final.dtype == np.uint8
 
 
 def test_tiled_processing_matches_whole():
@@ -96,7 +101,8 @@ def test_server_surface():
 
     tools, resources, prompts = anyio.run(names)
     assert {t.name for t in tools} == {"photo_guide", "analyze_photo", "enhance_photo",
-                                       "crop_photo", "edit_photo", "edit_photos"}
+                                       "crop_photo", "edit_photo", "edit_photos",
+                                       "compare_looks"}
     assert all("ctx" not in t.inputSchema.get("properties", {}) for t in tools)
     assert resources == {"photo-studio://guide"}
     assert prompts == {"edit_photos_professionally"}

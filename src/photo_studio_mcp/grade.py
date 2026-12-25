@@ -4,11 +4,13 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from . import looks
 from .areas import AREAS
 
 DEFAULTS = dict(wall_target=.77, max_gain=1.9, person_lift=.16, skin_lift=.10, ceiling=-.06,
                 floor=-.08, wb=.9, chair_sat=.80, floor_sat=.82, vibrance=.14, clarity=.28,
-                sharpen=.55, contrast=.38, vignette=.10, warmth=.010)
+                sharpen=.55, contrast=.38, vignette=.10, warmth=0.0,
+                burn=.45, dodge=.4, face_rescue=.7, skin_even=.35, grade=1.0, grain=.5, output_scale=0)
 # key -> (min, max, meaning)
 SETTINGS = {
     "wall_target": (.4, .95, "brightness the walls are exposed to (sRGB 0..1)"),
@@ -25,13 +27,23 @@ SETTINGS = {
     "sharpen": (0, 2, "fine sharpening"),
     "contrast": (-.5, 1, "S-curve contrast"),
     "vignette": (0, .6, "corner darkening (skips people)"),
+    "burn": (0, 1.5, "stops the background is darkened away from people"),
+    "dodge": (0, 1, "stops people are brightened, mostly in midtones"),
+    "face_rescue": (0, 1, "how much of a face lost in shadow is recovered"),
+    "skin_even": (0, 1, "pull of skin hue to a natural line"),
+    "grade": (0, 2, "strength of the look's colour grading"),
+    "grain": (0, 3, "fine film grain; hides smoothness left by noise reduction"),
+    "output_scale": (0, 2, "output size relative to the source, 0.25 or more; 0 = chosen from "
+                     "face size; big photos are never enlarged"),
     "warmth": (-.05, .05, "warm (+) or cool (-) highlights"),
 }
 
 
-def validate_settings(settings: dict | None) -> dict:
+def validate_settings(settings: dict | None, look: str = "natural") -> dict:
     """Defaults updated with the given settings; ValueError explains anything unusable."""
-    merged = dict(DEFAULTS)
+    if look not in looks.LOOKS:
+        raise ValueError(f"look must be one of {', '.join(looks.LOOKS)}; got {look!r}")
+    merged = DEFAULTS | looks.LOOKS[look]["settings"]
     if settings is None:
         return merged
     if not isinstance(settings, dict):
@@ -79,7 +91,7 @@ class Layers:
     orig: np.ndarray      # source, Lanczos-resized
     lz: np.ndarray        # cleaned source, Lanczos-resized
     obj: np.ndarray       # picture used for objects (mostly AI detail)
-    people: np.ndarray    # picture used for people (mostly original pixels)
+    people: np.ndarray    # picture used for people (half original, half AI detail)
     ppl: np.ndarray       # HxWx1 weight of the people layer
     le: np.ndarray        # HxWx1 weight of untouched original (lettering/screens)
     M: dict               # edge-aware area masks
@@ -93,18 +105,51 @@ class Layers:
         return pic * (1 - le) + self.orig[s] * le
 
 
+def leaked_wall(source: np.ndarray, masks: dict) -> np.ndarray:
+    """Plain wall wrongly labelled as screen (bool, mask size). A real screen has a frame, so
+    wall that runs into the "screen" without crossing any edge is still wall."""
+    screen = masks["screen"].astype("f4") > .3
+    if not screen.any():
+        return screen
+    if source.shape[:2] != screen.shape:  # masks of big photos are smaller than the photo
+        source = cv2.resize(source, screen.shape[::-1], interpolation=cv2.INTER_AREA)
+    q = cv2.GaussianBlur(lab(source.astype("f4") / 255), (0, 0), 1.5)
+    slope = np.zeros(screen.shape, "f4")
+    for c in range(3):
+        slope = np.maximum(slope, np.hypot(cv2.Sobel(q[..., c], cv2.CV_32F, 1, 0, scale=1 / 8),
+                                           cv2.Sobel(q[..., c], cv2.CV_32F, 0, 1, scale=1 / 8)))
+    plain = ((slope < 1.2) & (q[..., 0] > 35)).astype("u1")
+    core = cv2.erode(plain, np.ones((7, 7)))  # do not slip through small gaps in a frame
+    wall = (masks["wall"].astype("f4") > .6) & ~screen
+    n, label, stats, _ = cv2.connectedComponentsWithStats(core)
+    leaked = np.zeros_like(screen)
+    for i in range(1, n):
+        if stats[i, cv2.CC_STAT_AREA] < 5e-4 * screen.size:
+            continue
+        part = label == i
+        if (part & screen).any() and (part & wall).sum() > .002 * screen.size:
+            leaked |= part
+    grown = cv2.dilate(leaked.astype("u1"), np.ones((15, 15))) > 0
+    return grown & (plain > 0) & screen
+
+
 def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict) -> Layers:
     """source: uint8 RGB at source size; up, lz: uint8 RGB at output size."""
     up, lz = up.astype("f4") / 255, lz.astype("f4") / 255
     H, W = up.shape[:2]
     g = lum(lz)
     orig = cv2.resize(source.astype("f4") / 255, (W, H), interpolation=cv2.INTER_LANCZOS4).clip(0, 1)
+    leaked = leaked_wall(source, masks)
+    if leaked.any():
+        masks = dict(masks, screen=np.where(leaked, 0, masks["screen"]),
+                     wall=np.where(leaked, np.maximum(masks["wall"], 1 - masks["person"]),
+                                   masks["wall"]))
     M = {k: guided(g, cv2.resize(masks[k].astype("f4"), (W, H)), 8, 1e-4).clip(0, 1) for k in AREAS}
     # tighten the people mask so their exposure lift does not glow onto the wall behind
     t = ((M["person"] - .35) / .5).clip(0, 1)
     M["person"] = t * t * (3 - 2 * t)
     lettering = cv2.dilate((cv2.resize(masks["screen"].astype("f4"), (W, H)) > .3).astype("u1"),
-                           np.ones((13, 13))).astype("f4")
+                           np.ones((5, 5))).astype("f4")
     # blank boards carry no lettering: drop low-detail regions so they are graded like the wall
     n, lbl = cv2.connectedComponents((lettering > 0).astype("u1"))
     for i in range(1, n):
@@ -112,16 +157,18 @@ def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict) -> 
         if (inner.size and inner.std() < .06) or (lbl == i).mean() < 5e-4:
             lettering[lbl == i] = 0
             M["screen"][lbl == i] = 0
-    lettering = cv2.GaussianBlur(lettering, (0, 0), 3)
+    lettering = cv2.GaussianBlur(lettering, (0, 0), 1.5)
     person = M["person"]
-    # Faithfulness: people keep mostly original pixels, screens/lettering keep ONLY original
-    # pixels, objects get AI detail
+    # Screens/lettering keep ONLY original pixels. Objects get no more AI detail than people:
+    # furniture crisper than the faces makes the faces look blurred
     ppl = np.maximum(cv2.GaussianBlur(person, (0, 0), 4), person)[..., None]
-    return Layers(orig=orig, lz=lz, obj=lz * .2 + up * .8, people=orig * .6 + lz * .4,
+    return Layers(orig=orig, lz=lz, obj=lz * .45 + up * .55,
+                  people=orig * .25 + lz * .25 + up * .5,
                   ppl=ppl, le=lettering[..., None], M=M)
 
 
-def finish(layers: Layers, pic: np.ndarray, settings: dict) -> np.ndarray:
+def finish(layers: Layers, pic: np.ndarray, settings: dict, look: str = "natural",
+           found=(), scale: int = 1) -> np.ndarray:
     """Grade the composed picture; returns uint8 RGB."""
     P, M, le, orig = settings, layers.M, layers.le, layers.orig
     lz = layers.lz
@@ -147,7 +194,7 @@ def finish(layers: Layers, pic: np.ndarray, settings: dict) -> np.ndarray:
         x *= 1 / lum(wb)
         wr = (M["wall"] > .8) & ref
         gain = np.clip(lin(np.float32(P["wall_target"]))
-                       / np.median(lum(x)[wr if wr.sum() > 5000 else ref]), 1, P["max_gain"])
+                       / np.median(lum(x)[wr if wr.sum() > 5000 else ref]), .6, P["max_gain"])
     # exposure in stops, per area
     ev = np.log2(gain) * (1 - .85 * screen) + P["person_lift"] * 2 * person \
         + P["skin_lift"] * 2 * skin + P["ceiling"] * 2 * M["ceiling"] + P["floor"] * 2 * M["floor"]
@@ -155,6 +202,8 @@ def finish(layers: Layers, pic: np.ndarray, settings: dict) -> np.ndarray:
     Y = lum(x) * gain
     base = np.exp(guided(np.log(Y + 1e-3), np.log(Y + 1e-3), 40, .15))
     ev += np.clip(np.log2(.16 / (base + .02)), 0, 1.6) * (.12 + .28 * person) * (1 - screen)
+    ev += looks.dodge_and_burn(lum(x) * 2 ** ev, M, found, scale, skin,
+                               np.maximum(lettering, M["light"]), P)
     x = x * (2 ** ev)[..., None]
     # filmic shoulder on luminance keeps lamps and white shirts from clipping
     Y = lum(x)
@@ -182,21 +231,28 @@ def finish(layers: Layers, pic: np.ndarray, settings: dict) -> np.ndarray:
     C = np.hypot(A, B)
     s = 1 + P["vibrance"] * np.exp(-(C / 40) ** 2) * (1 - .6 * skin)
     blue = np.clip((-B - 12) / 20, 0, 1) * (1 - person) * (1 - M["screen"])
-    s *= 1 + blue * (np.maximum(M["chair"], .5 * M["table"]) * (P["chair_sat"] - 1)
-                     + M["floor"] * (P["floor_sat"] - 1)) + .12 * (M["plant"] + M["food"])
+    floor = np.clip(M["floor"], 0, 1)
+    calm = blue * ((1 - floor) * (1 - P["chair_sat"]) + floor * (1 - P["floor_sat"]))
+    s *= 1 - calm + .12 * (M["plant"] + M["food"])
     A *= s
     B *= s
-    B += skin * 1.5
+    # loud violet-blue plastic also turns towards navy and gets darker, so it stops competing
+    turn = np.radians(-38) * calm * (A > 0)
+    A, B = A * np.cos(turn) - B * np.sin(turn), A * np.sin(turn) + B * np.cos(turn)
+    L = L * (1 - .2 * calm)
+    looks.even_skin(A, B, skin, P["skin_even"])
     # contrast curve, then clarity: fabrics/books yes, skin and plain walls no
     t = L / 100
     L = 100 * (t + P["contrast"] * t * (1 - t) * (2 * t - 1) * 2 * (1 - .5 * skin))
     b1 = guided(L / 100, L / 100, 24, .01) * 100
     flat = np.clip(M["wall"] + M["ceiling"], 0, 1)
-    cl = P["clarity"] * (1 - .8 * skin) * (1 - .8 * flat) * (1 - lettering)
+    cl = P["clarity"] * (1 - .55 * skin) * (1 - .8 * flat) * (1 - lettering)
     L = L + (L - b1) * cl
+    L = looks.colour_grade(L, A, B, skin, person, np.maximum(lettering, .5 * M["light"]), look,
+                           P["grade"])
     f = L - cv2.GaussianBlur(L, (0, 0), 1.4)
     f = np.sign(f) * np.maximum(np.abs(f) - .4, 0)
-    L = L + np.clip(f * P["sharpen"] * (1 - .55 * skin) * (1 - .7 * flat)
+    L = L + np.clip(f * P["sharpen"] * (1 - .1 * skin) * (1 - .8 * flat) * (.6 + .4 * person)
                     * (1 - .6 * lettering), -6, 6)
     # gentle vignette that skips people, then warm highlights
     yy, xx = np.mgrid[-1:1:H * 1j, -1:1:W * 1j]
@@ -205,5 +261,35 @@ def finish(layers: Layers, pic: np.ndarray, settings: dict) -> np.ndarray:
     B += P["warmth"] * 100 * np.clip(L / 100, 0, 1) * (1 - screen)
     r = unlab(np.dstack([L.clip(0, 100), A, B])).clip(0, 1)
     r = r * (1 - le) + orig * le  # screens stay ungraded
-    return (r * 255 + np.random.default_rng(0).uniform(-.5, .5, r.shape)) \
-        .round().clip(0, 255).astype("u1")
+    return r.astype("f4")
+
+
+def output_scale(found, scale: int, wanted: float) -> float:
+    """Size of the result relative to the source. Enlarging a photo whose faces have few pixels
+    only makes them look blurred, so small faces get a modest enlargement."""
+    if wanted:
+        return min(max(wanted, .25), scale)
+    heights = [f.h for f in found if f.h >= 16] or [f.h for f in found]
+    if not heights:
+        return float(scale)
+    return min(float(scale), 1.4 + .6 * float(np.clip((np.median(heights) - 40) / 50, 0, 1)))
+
+
+def deliver(picture: np.ndarray, le: np.ndarray, scale: int, out: float, grain: float):
+    """Resize to the final size, sharpen for that size (small radius, last step), add grain."""
+    H, W = picture.shape[:2]
+    keep = le[..., 0]
+    if out != scale:
+        size = (round(W * out / scale), round(H * out / scale))
+        picture = cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+        keep = cv2.resize(keep, size, interpolation=cv2.INTER_AREA)
+    q = lab(picture.clip(0, 1))
+    L = q[..., 0]
+    d = L - cv2.GaussianBlur(L, (0, 0), .7)
+    d = np.sign(d) * np.maximum(np.abs(d) - .25, 0)
+    rng = np.random.default_rng(0)
+    noise = cv2.GaussianBlur(rng.normal(0, 1, L.shape).astype("f4"), (0, 0), .6) * 2
+    mid = np.clip(4 * (L / 100) * (1 - L / 100), 0, 1)
+    q[..., 0] = (L + (np.clip(.8 * d, -5, 5) + grain * noise * mid) * (1 - keep)).clip(0, 100)
+    r = unlab(q).clip(0, 1)
+    return (r * 255 + rng.uniform(-.5, .5, r.shape)).round().clip(0, 255).astype("u1")

@@ -1,6 +1,6 @@
-"""Face detection (YuNet) and identity-checked sharpening (4xFaceUpDAT + SFace).
+"""Face detection (YuNet) and identity-checked sharpening (SwinIR + 4xFaceUpDAT + SFace).
 
-No generative face restoration: a plain super-resolution network, blended partially, and kept
+No generative face restoration: plain super-resolution networks, blended partially, and kept
 only if a face recogniser still sees the same person.
 """
 from dataclasses import dataclass
@@ -14,8 +14,8 @@ MIN_HEIGHT = 16        # px in the source; smaller faces are left alone
 MAX_HEIGHT = 400       # px in the source; bigger faces already have enough pixels
 MARGIN = 0.7           # crop margin around the face, times max(w, h)
 WEIGHTS = (.95, .8, .65, .5, .35)
-FULL_HEIGHT = 40       # px; below this the strongest allowed weight falls, or skin turns waxy
-SMALL_WEIGHT = .35     # strongest weight for a face of MIN_HEIGHT
+FULL_HEIGHT = 28       # px; below this the strongest allowed weight falls, or skin turns waxy
+SMALL_WEIGHT = .75     # strongest weight for a face of MIN_HEIGHT
 THRESHOLD = .60        # minimum SFace cosine similarity to the original
 
 
@@ -111,8 +111,12 @@ class Patch:
 def restore(clean: np.ndarray, face: Face, scale: int) -> Patch:
     """Super-resolve the face crop of the de-JPEGed source and size it to the output scale."""
     x0, y0, x1, y1 = rect = crop_rect(face, clean.shape[1], clean.shape[0])
-    big = models.run("4xFaceUpDAT.safetensors", clean[y0:y1, x0:x1], scale=4, tile=256,
-                     tile_above=384 * 384)
+    # SwinIR (trained for fidelity, not to please) draws the crisp edges; FaceUpDAT keeps skin
+    # from looking painted
+    crisp, soft = (models.run(name, clean[y0:y1, x0:x1], scale=4, tile=256, tile_above=384 * 384)
+                   for name in ("swinir_real_psnr.pth", "4xFaceUpDAT.safetensors"))
+    big = .7 * crisp + .3 * soft
+    big = big + .5 * (big - cv2.GaussianBlur(big, (0, 0), 2.2))  # radius fits the 4x size
     rgb = cv2.resize(big, ((x1 - x0) * scale, (y1 - y0) * scale), interpolation=cv2.INTER_AREA)
     return Patch(tuple(v * scale for v in rect), rgb.clip(0, 1), head_mask(face, rect, scale))
 

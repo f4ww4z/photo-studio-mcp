@@ -2,7 +2,10 @@
 
 An MCP server that improves photos of people and rooms on your own machine:
 
-- area-aware enhancement (walls, people, screens and furniture are each treated differently)
+- professional editing order: colour correction, exposure, dodge and burn, colour grade, output
+  sharpening, each applied per area (walls, people, screens, furniture)
+- automatic dodge and burn: the background is darkened and people lifted, with soft masks
+- five colour grading looks: editorial, natural, clean, warm, cinematic
 - face sharpening that is kept only if a face recogniser still sees the same person
 - rule-based auto-crop and straighten that explains every decision
 - never overwrites a file; photos are never uploaded anywhere
@@ -36,9 +39,9 @@ Measured on Linux x86_64 with an NVIDIA GPU:
 | | download | on disk |
 |---|---|---|
 | Python packages (CUDA build of PyTorch) | about 3.3 GB | 6.4 GB (uv cache) |
-| Six model weights | 0.62 GB | 0.62 GB |
+| Seven model weights | 0.69 GB | 0.69 GB |
 | Mask2Former (Hugging Face cache) | 0.87 GB | 0.87 GB |
-| **total** | **about 4.8 GB** | **about 7.9 GB** |
+| **total** | **about 4.9 GB** | **about 8.0 GB** |
 
 CPU and Apple Silicon builds of PyTorch are much smaller (not measured).
 
@@ -57,7 +60,7 @@ CPU and Apple Silicon builds of PyTorch are much smaller (not measured).
 - Older NVIDIA drivers on Linux: the same option picks a matching CUDA build.
 - `PHOTO_STUDIO_DEVICE=cpu|cuda|mps` forces a device.
 - Weights live in `~/.local/share/photo-editor/weights`; set `PHOTO_STUDIO_HOME` to move them.
-  Those six files are checked against pinned SHA-256 sums; Mask2Former is pinned to a
+  Those seven files are checked against pinned SHA-256 sums; Mask2Former is pinned to a
   Hugging Face commit.
 
 Python 3.11 to 3.14.
@@ -181,9 +184,10 @@ The essential workflow is in the server instructions and in every tool descripti
 |---|---|
 | `photo_guide` | how to edit well: flow, settings, crop rules, limits |
 | `analyze_photo(path)` | size, areas, faces, cast and exposure, recommended settings, warnings |
-| `enhance_photo(path, output_dir, sharpen_faces, settings)` | enhance, full frame |
+| `enhance_photo(path, output_dir, sharpen_faces, settings, look)` | enhance, full frame |
+| `compare_looks(path, output_dir, settings)` | one sheet with the photo in every look, to choose from |
 | `crop_photo(path, aspect, straighten, output_dir)` | crop and straighten only |
-| `edit_photo(path, output_dir, aspect, settings, crop, straighten)` | analyse, enhance, crop |
+| `edit_photo(path, output_dir, aspect, settings, crop, straighten, look)` | analyse, enhance, crop |
 | `edit_photos(paths, ...)` | the same for a batch; one failure does not stop the rest |
 
 Aspects: `auto`, `original`, `1:1`, `4:5`, `3:2`, `16:9`, `9:16`. Output goes to an `enhanced`
@@ -199,7 +203,7 @@ photo-studio-mcp                      # MCP server over stdio
 photo-studio-mcp --transport http --port 8000   # http://127.0.0.1:8000/mcp
 photo-studio-mcp setup                # download all models
 photo-studio-mcp doctor               # device, models, versions
-photo-studio-mcp edit a.jpg b.jpg -o out --set contrast=0.3
+photo-studio-mcp edit a.jpg b.jpg -o out --look warm --set contrast=0.3
 photo-studio-mcp install <client> [--dry-run]
 ```
 
@@ -211,8 +215,8 @@ The HTTP transport has **no authentication** and can read and create files as yo
 
 ## Speed
 
-Per photo of about 1.2 MP on an RTX 4070 Ti with 5 to 19 faces: 5 to 11 s, models warm after
-the first. A 12 MP photo took 41 s and peaked at 7 GB of VRAM. CPU: one 1.2 MP photo
+Per photo of about 1.2 MP on an RTX 4070 Ti with 5 to 19 faces: 5 to 13 s, models warm after
+the first. A 12 MP photo took 48 s and peaked at 7 GB of VRAM. CPU: one 1.2 MP photo
 with 18 faces took 50 s on a 16-thread desktop processor.
 
 ## Models and licences
@@ -225,6 +229,7 @@ as stated on each source page when checked; verify them for your use, especially
 | [FBCNN](https://github.com/jiaxi-jiang/FBCNN) | JPEG artefact removal | Apache-2.0 (repository; no separate statement for the weights) |
 | [SCUNet](https://github.com/cszn/SCUNet), weights from [KAIR](https://github.com/cszn/KAIR) releases | denoising | code Apache-2.0 / MIT; **weights unconfirmed** |
 | [Real-ESRGAN x2plus](https://github.com/xinntao/Real-ESRGAN) | upscaling | BSD-3-Clause (repository) |
+| [SwinIR real-world PSNR](https://github.com/JingyunLiang/SwinIR) | face sharpening | Apache-2.0 (repository) |
 | [4xFaceUpDAT](https://huggingface.co/Phips/4xFaceUpDAT) by Philip Hofmann | face sharpening | CC BY 4.0 |
 | [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) | face detection | MIT |
 | [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface) | identity check | Apache-2.0 |
@@ -234,8 +239,8 @@ This project's own code is MIT licensed.
 
 ## Limits
 
-- It cannot recover detail that is gone. Faces under about 40 px do not become truly sharp, and
-  may look smooth; blur and missed focus stay.
+- It cannot recover detail that is gone. Faces under about 40 px look crisp at normal
+  size but not when zoomed in; motion blur and missed focus stay.
 - The identity check is a safety net, not proof. Look at the faces.
 - The face detector can miss turned faces and can mistake an object for a face.
 - The cropper knows faces and broad areas, not meaning: check that nothing important went.
