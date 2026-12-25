@@ -1,0 +1,37 @@
+# images and outputs: never commit photos
+*.[jJ][pP][gG]
+*.[jJ][pP][eE][gG]
+*.[pP][nN][gG]
+*.[wW][eE][bB][pP]
+*.[tT][iI][fF]
+*.[tT][iI][fF][fF]
+*.[bB][mM][pP]
+*.[gG][iI][fF]
+*.[hH][eE][iI][cC]
+*.[hH][eE][iI][fF]
+*.[aA][vV][iI][fF]
+*.[dD][nN][gG]
+enhanced/
+outputs/
+mcp_test/
+
+# weights
+weights/
+*.pth
+*.pt
+*.onnx
+*.safetensors
+*.part
+*.npz
+
+# environments and build
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+uv.lock
+.env

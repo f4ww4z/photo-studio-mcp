@@ -1,0 +1,46 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "photo-studio-mcp"
+version = "0.1.0"
+description = "MCP server for area-aware photo enhancement, identity-checked face sharpening and rule-based auto-crop"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "huggingface-hub",
+    "mcp>=1.23,<2",
+    "numpy",
+    "opencv-python-headless>=4.9",
+    "pillow",
+    "pyyaml",
+    "safetensors",
+    "scipy",
+    "spandrel>=0.4",
+    "torch>=2.4",
+    "torchvision",
+    "transformers>=5,<6",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.urls]
+Repository = "https://github.com/f4ww4z/photo-studio-mcp"
+
+[project.scripts]
+photo-studio-mcp = "photo_studio_mcp.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/photo_studio_mcp"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/tests", "/skills", "/AGENTS.md", "/README.md", "/LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["gpu: needs model weights and PHOTO_STUDIO_TEST_PHOTOS (opt in with -m gpu)"]
+addopts = "-m 'not gpu'"
