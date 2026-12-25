@@ -29,6 +29,7 @@ class Photo:
     up: np.ndarray | None = None
     lz: np.ndarray | None = None
     scale: int = 1
+    ai: bool = False      # which kind of clean/up/lz is stored
     patches: dict = field(default_factory=dict)
     notes: list = field(default_factory=list)
 
@@ -72,10 +73,23 @@ def understand(photo: Photo) -> Photo:
     return photo
 
 
-def restore(photo: Photo) -> Photo:
-    """GPU stage: de-JPEG, denoise, upscale."""
+def restore(photo: Photo, ai: bool = False) -> Photo:
+    """Clean the picture up: with AI models (de-JPEG, denoise, upscale), or with classic noise
+    reduction only, so that no network touches a pixel."""
     understand(photo)
-    if photo.up is not None:
+    if photo.up is not None and photo.ai == ai:
+        return photo
+    photo.up, photo.ai = None, ai
+    photo.patches.clear()
+    if not ai:
+        progress(f"{photo.path.name}: reducing noise")
+        h, w = photo.rgb.shape[:2]
+        # little on brightness, more on colour speckle
+        photo.clean = cv2.fastNlMeansDenoisingColored(photo.rgb, None, 3, 8, 5, 15)
+        photo.scale = 1 if max(h, w) >= SKIP_UPSCALE_FROM else 2  # working size, not output size
+        photo.lz = photo.clean if photo.scale == 1 else cv2.resize(
+            photo.clean, (w * 2, h * 2), interpolation=cv2.INTER_LANCZOS4)
+        photo.up = photo.lz
         return photo
     x = photo.rgb.astype("f4") / 255
     progress(f"{photo.path.name}: removing JPEG artefacts and noise")
@@ -206,8 +220,8 @@ def analyze(path: str) -> dict:
     settings, warnings = recommend(stats)
     small = sum(f.h < 40 for f in photo.faces)
     if small:
-        warnings.append(f"{small} face(s) are under 40 px high and hold little detail: they are "
-                        "sharpened, but will not stand up to zooming in")
+        warnings.append(f"{small} face(s) are under 40 px high and hold little detail and "
+                        "will not stand up to zooming in")
     if max(h, w) < 1600:
         warnings.append("low-resolution source (often re-compressed by messaging apps); "
                         "ask for the original file if there is one")
@@ -220,16 +234,16 @@ def analyze(path: str) -> dict:
     }
 
 
-def _enhance(photo: Photo, sharpen_faces: bool, settings: dict, look: str):
+def _enhance(photo: Photo, sharpen_faces: bool, settings: dict, look: str, ai: bool):
     """Returns (picture, its scale relative to the source, face report, timing)."""
     t = time.perf_counter()
-    restore(photo)
-    timing = {"models_s": round(time.perf_counter() - t, 2)}
+    restore(photo, ai)
+    timing = {"cleanup_s": round(time.perf_counter() - t, 2)}
     t = time.perf_counter()
     progress(f"{photo.path.name}: blending")
     layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks)
     people, report = layers.people, []
-    if sharpen_faces and photo.faces:
+    if ai and sharpen_faces and photo.faces:
         progress(f"{photo.path.name}: sharpening {len(photo.faces)} face(s)")
         people, report = faces.sharpen(layers, photo.rgb, photo.clean, photo.faces, photo.scale,
                                        photo.patches)
@@ -249,12 +263,12 @@ def _crop_info(plan: crop.Crop) -> dict:
 
 
 def enhance(path: str, out: str | None = None, sharpen_faces: bool = True,
-            settings: dict | None = None, look: str = "editorial"):
+            settings: dict | None = None, look: str = "editorial", ai: bool = False):
     """Returns (summary, preview JPEG)."""
-    P = grade.validate_settings(settings, look)
+    P = grade.validate_settings(settings, look, ai)
     start = time.perf_counter()
     photo = load(path)
-    result, _, report, timing = _enhance(photo, sharpen_faces, P, look)
+    result, _, report, timing = _enhance(photo, sharpen_faces, P, look, ai)
     directory = output_dir(photo.path, out)
     saved = save_new(result, directory, photo.path.stem + "_enhanced", photo.icc)
     jpeg = preview(photo.rgb, result)
@@ -262,19 +276,23 @@ def enhance(path: str, out: str | None = None, sharpen_faces: bool = True,
     timing["total_s"] = round(time.perf_counter() - start, 2)
     summary = {"source": str(photo.path), "enhanced": str(saved), "preview": str(shown),
                "size": [result.shape[1], result.shape[0]], "faces": report,
-               "look": look, "settings_changed": settings or {}, "timing": timing, "warnings": photo.notes}
+               "look": look, "ai": ai, "settings_changed": settings or {}, "timing": timing,
+               "warnings": photo.notes}
     return summary, jpeg
 
 
-def compare_looks(path: str, out: str | None = None, settings: dict | None = None):
+def compare_looks(path: str, out: str | None = None, settings: dict | None = None,
+                  ai: bool = False):
     """One labelled sheet with the original and every look, to choose from."""
     start = time.perf_counter()
     for look in looks.LOOKS:
-        grade.validate_settings(settings, look)
-    photo = restore(load(path))
+        grade.validate_settings(settings, look, ai)
+    photo = restore(load(path), ai)
     layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks)
-    people, _ = faces.sharpen(layers, photo.rgb, photo.clean, photo.faces, photo.scale,
-                              photo.patches)
+    people = layers.people
+    if ai:
+        people, _ = faces.sharpen(layers, photo.rgb, photo.clean, photo.faces, photo.scale,
+                                  photo.patches)
     picture = layers.compose(people)
     h, w = photo.rgb.shape[:2]
     size = (round(w * 640 / max(h, w)), round(h * 640 / max(h, w)))
@@ -282,8 +300,8 @@ def compare_looks(path: str, out: str | None = None, settings: dict | None = Non
     for look in (None, *looks.LOOKS):
         if look:
             progress(f"{photo.path.name}: {look}")
-            graded = grade.finish(layers, picture, grade.validate_settings(settings, look), look,
-                                  photo.faces, photo.scale)
+            graded = grade.finish(layers, picture, grade.validate_settings(settings, look, ai),
+                                  look, photo.faces, photo.scale)
             tile = (cv2.resize(graded, size, interpolation=cv2.INTER_AREA) * 255).round()
             tile = tile.clip(0, 255).astype("u1")
         else:
@@ -317,23 +335,25 @@ def crop_only(path: str, aspect: str = "auto", straighten: bool = True, out: str
 
 
 def edit(path: str, out: str | None = None, aspect: str = "auto", settings: dict | None = None,
-         do_crop: bool = True, straighten: bool = True, preview_limit: int = 1400,
-         look: str = "editorial"):
-    """Analyse the original, enhance, then crop."""
-    P = grade.validate_settings(settings, look)
+         do_crop: bool = False, straighten: bool = True, preview_limit: int = 1400,
+         look: str = "editorial", ai: bool = False):
+    """Analyse the original and enhance it; crop when asked, or when an aspect is named."""
+    P = grade.validate_settings(settings, look, ai)
     if aspect != "auto" and aspect not in crop.ASPECTS:
         raise ValueError(f"aspect must be one of auto, {', '.join(crop.ASPECTS)}; got {aspect!r}")
+    do_crop = do_crop or aspect != "auto"
     start = time.perf_counter()
     photo = understand(load(path))
     analysis_s = round(time.perf_counter() - start, 2)
     t = time.perf_counter()
     plan = crop.plan(photo.rgb, photo.faces, photo.masks, aspect, straighten) if do_crop else None
     crop_s = round(time.perf_counter() - t, 2)
-    result, out_scale, report, timing = _enhance(photo, True, P, look)
+    result, out_scale, report, timing = _enhance(photo, True, P, look, ai)
     directory = output_dir(photo.path, out)
     saved = save_new(result, directory, photo.path.stem + "_enhanced", photo.icc)
     summary = {"source": str(photo.path), "enhanced": str(saved), "faces": report,
-               "look": look, "settings_changed": settings or {}, "warnings": photo.notes}
+               "look": look, "ai": ai, "settings_changed": settings or {},
+               "warnings": photo.notes}
     final = result
     if plan:
         final = crop.apply(result, plan, out_scale)

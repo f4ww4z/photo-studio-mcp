@@ -22,11 +22,14 @@ def parser() -> argparse.ArgumentParser:
     edit = sub.add_parser("edit", help="edit photos without an agent")
     edit.add_argument("photos", nargs="+")
     edit.add_argument("-o", "--output-dir")
-    edit.add_argument("--aspect", default="auto")
+    edit.add_argument("--ai", action="store_true",
+                      help="also use AI repair, enlargement and face sharpening")
+    edit.add_argument("--aspect", default="auto", help="crop to this shape, e.g. 4:5")
     edit.add_argument("--look", default="editorial",
                       help="editorial, natural, clean, warm or cinematic")
     edit.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
-    edit.add_argument("--no-crop", action="store_true")
+    edit.add_argument("--crop", action=argparse.BooleanOptionalAction, default=False,
+                      help="also save a cropped and straightened copy")
     edit.add_argument("--no-straighten", action="store_true")
     install = sub.add_parser("install", help="add this server to an agent's configuration")
     install.add_argument("client", nargs="?")
@@ -84,8 +87,8 @@ def edit(args) -> int:
     for photo in args.photos:
         try:
             summary, _ = pipeline.edit(photo, args.output_dir, args.aspect, settings,
-                                       not args.no_crop, not args.no_straighten,
-                                       look=args.look)
+                                       args.crop, not args.no_straighten, look=args.look,
+                                       ai=args.ai)
             print(json.dumps(summary, indent=2))
         except Exception as e:  # keep going with the others
             failed += 1

@@ -6,8 +6,11 @@ An MCP server that improves photos of people and rooms on your own machine:
   sharpening, each applied per area (walls, people, screens, furniture)
 - automatic dodge and burn: the background is darkened and people lifted, with soft masks
 - five colour grading looks: editorial, natural, clean, warm, cinematic
-- face sharpening that is kept only if a face recogniser still sees the same person
-- rule-based auto-crop and straighten that explains every decision
+- **by default no AI model changes your picture and nothing is cropped**; AI only finds the people,
+  walls and screens so that each area gets the right edit
+- optional (`ai=true`): AI repair, enlargement, and face sharpening that is kept only if a face
+  recogniser still sees the same person
+- optional (`crop=true`): rule-based crop and straighten that explains every decision
 - never overwrites a file; photos are never uploaded anywhere
 
 No generative face restoration is used, so no facial features are invented. Detected
@@ -184,11 +187,13 @@ The essential workflow is in the server instructions and in every tool descripti
 |---|---|
 | `photo_guide` | how to edit well: flow, settings, crop rules, limits |
 | `analyze_photo(path)` | size, areas, faces, cast and exposure, recommended settings, warnings |
-| `enhance_photo(path, output_dir, sharpen_faces, settings, look)` | enhance, full frame |
-| `compare_looks(path, output_dir, settings)` | one sheet with the photo in every look, to choose from |
+| `enhance_photo(path, output_dir, sharpen_faces, settings, look, ai)` | enhance, never cropped |
+| `compare_looks(path, output_dir, settings, ai)` | one sheet with the photo in every look, to choose from |
 | `crop_photo(path, aspect, straighten, output_dir)` | crop and straighten only |
-| `edit_photo(path, output_dir, aspect, settings, crop, straighten, look)` | analyse, enhance, crop |
+| `edit_photo(path, output_dir, aspect, settings, crop, straighten, look, ai)` | enhance; crop if asked |
 | `edit_photos(paths, ...)` | the same for a batch; one failure does not stop the rest |
+
+`ai` and `crop` are off by default. Naming an `aspect` also turns cropping on.
 
 Aspects: `auto`, `original`, `1:1`, `4:5`, `3:2`, `16:9`, `9:16`. Output goes to an `enhanced`
 folder next to the source unless `output_dir` is given; names get `-2`, `-3` rather than
@@ -204,6 +209,7 @@ photo-studio-mcp --transport http --port 8000   # http://127.0.0.1:8000/mcp
 photo-studio-mcp setup                # download all models
 photo-studio-mcp doctor               # device, models, versions
 photo-studio-mcp edit a.jpg b.jpg -o out --look warm --set contrast=0.3
+photo-studio-mcp edit a.jpg --ai --crop           # AI enhancement and auto-crop (both off by default)
 photo-studio-mcp install <client> [--dry-run]
 ```
 
@@ -215,7 +221,7 @@ The HTTP transport has **no authentication** and can read and create files as yo
 
 ## Speed
 
-Per photo of about 1.2 MP on an RTX 4070 Ti with 5 to 19 faces: 5 to 13 s, models warm after
+With `ai=true`, per photo of about 1.2 MP on an RTX 4070 Ti with 5 to 19 faces: 5 to 13 s, models warm after
 the first. A 12 MP photo took 48 s and peaked at 7 GB of VRAM. CPU: one 1.2 MP photo
 with 18 faces took 50 s on a 16-thread desktop processor.
 
@@ -223,6 +229,8 @@ with 18 faces took 50 s on a 16-thread desktop processor.
 
 Weights are downloaded from their publishers and are not part of this repository. Licences are
 as stated on each source page when checked; verify them for your use, especially commercial.
+
+Only YuNet and Mask2Former are used by default; the others need `ai=true`.
 
 | model | used for | licence |
 |---|---|---|
@@ -245,6 +253,7 @@ This project's own code is MIT licensed.
 - The face detector can miss turned faces and can mistake an object for a face.
 - The cropper knows faces and broad areas, not meaning: check that nothing important went.
 - Tuned on indoor group and event photos; other scenes may need other settings.
+- Without `ai=true` soft faces stay soft.
 - Faces over 400 px high are not sharpened. Sources over 24 MP are reduced first.
 - Output is JPEG without the camera's metadata (date, location).
 

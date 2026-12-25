@@ -11,6 +11,9 @@ DEFAULTS = dict(wall_target=.77, max_gain=1.9, person_lift=.16, skin_lift=.10, c
                 floor=-.08, wb=.9, chair_sat=.80, floor_sat=.82, vibrance=.14, clarity=.28,
                 sharpen=.55, contrast=.38, vignette=.10, warmth=0.0,
                 burn=.45, dodge=.4, face_rescue=.7, skin_even=.35, grade=1.0, grain=.5, output_scale=0)
+# Without AI repair, sharpening also brings out JPEG blocks and halos, so it stays gentle, and the
+# picture keeps its size
+CLASSIC = dict(sharpen=.15, clarity=.12, grain=.3, output_scale=1)
 # key -> (min, max, meaning)
 SETTINGS = {
     "wall_target": (.4, .95, "brightness the walls are exposed to (sRGB 0..1)"),
@@ -39,11 +42,11 @@ SETTINGS = {
 }
 
 
-def validate_settings(settings: dict | None, look: str = "natural") -> dict:
+def validate_settings(settings: dict | None, look: str = "natural", ai: bool = True) -> dict:
     """Defaults updated with the given settings; ValueError explains anything unusable."""
     if look not in looks.LOOKS:
         raise ValueError(f"look must be one of {', '.join(looks.LOOKS)}; got {look!r}")
-    merged = DEFAULTS | looks.LOOKS[look]["settings"]
+    merged = DEFAULTS | looks.LOOKS[look]["settings"] | ({} if ai else CLASSIC)
     if settings is None:
         return merged
     if not isinstance(settings, dict):

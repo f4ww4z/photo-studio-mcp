@@ -7,7 +7,8 @@ import pytest
 pytestmark = pytest.mark.gpu
 
 
-def test_edit_real_photos(tmp_path):
+@pytest.mark.parametrize("ai", [False, True])
+def test_edit_real_photos(tmp_path, ai):
     from PIL import Image
 
     from photo_studio_mcp import pipeline
@@ -20,7 +21,7 @@ def test_edit_real_photos(tmp_path):
     assert photos
     for photo in photos:
         before = photo.stat().st_mtime_ns
-        summary, jpeg = pipeline.edit(str(photo), str(tmp_path))
+        summary, jpeg = pipeline.edit(str(photo), str(tmp_path), do_crop=True, ai=ai)
         assert jpeg[:2] == b"\xff\xd8"
         assert Image.open(summary["enhanced"]).size >= (1, 1)
         x0, y0, x1, y1 = summary["crop"]["box"]

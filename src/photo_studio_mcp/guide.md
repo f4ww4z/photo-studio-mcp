@@ -16,6 +16,19 @@ like a better camera took it, not one that looks edited.
 5. **Retune** one or two settings at a time. Model results are cached, so a rerun is quick.
 6. **Show the user** before anything replaces an original or gets shared.
 
+## What happens by default
+
+- **No AI model changes the picture.** Colour, light, noise reduction and sharpening are ordinary
+  image processing. AI is used only to find areas and faces, so the edits land in the right place.
+  The result keeps the size of the source, and people keep their real skin texture.
+- **Nothing is cropped.**
+
+Only when the user asks:
+
+- `ai=true` adds AI JPEG repair, denoising, enlargement (1.4 to 2 times) and identity-checked face
+  sharpening. Faces get crisper but can look smooth or slightly drawn. Good for larger pictures.
+- `crop=true`, or naming an `aspect`, also saves a cropped and straightened copy.
+
 ## The professional order, and why
 
 The server works in this order. Follow it too when you retune: fix the earliest wrong step first.
@@ -35,9 +48,9 @@ The server works in this order. Follow it too when you retune: fix the earliest 
    and keep midtones subtle, because skin lives there. Cool shadows with warm highlights is the
    classic pair. Skin is protected from the wheels and its hue nudged to a natural line.
 8. **Resize, then sharpen for that size** with a small radius, then fine grain.
-9. **Crop** last. The framing itself is chosen on the original, before any of this.
+9. **Crop** last, if asked for. The framing itself is chosen on the original, before any of this.
 
-Faces are sharpened (with the identity check described below) after step 1, so they get the same
+With `ai=true`, faces are sharpened (with the identity check described below) after step 1, so they get the same
 light and colour as everything else. Straightening resamples the finished picture slightly.
 
 ## Looks
@@ -56,7 +69,9 @@ A look only changes defaults; anything in `settings` wins. `grade` scales its co
 
 ## Settings
 
-Pass as `settings={"name": value}`. Defaults below are for `natural`; other looks change some.
+Pass as `settings={"name": value}`. Defaults below are for `natural` with `ai=true`; other
+looks change some. Without AI these start lower, because sharpening brings out JPEG blocks and
+halos: sharpen 0.15, clarity 0.12, grain 0.3, and output_scale is 1.
 
 | setting | default | range | use it when |
 |---|---|---|---|
@@ -85,7 +100,8 @@ Pass as `settings={"name": value}`. Defaults below are for `natural`; other look
 
 ## Faces
 
-Each face at least 16 px high is super-resolved by networks trained for fidelity (not
+Without AI, faces only get light, colour and gentle sharpening; soft faces stay soft. The rest of
+this section is about `ai=true`. Each face at least 16 px high is super-resolved by networks trained for fidelity (not
 generatively restored) and blended in. A face recogniser compares the result with the original;
 the strongest blend that still reads as the same person is used, and if none does the face is left
 as it was. The report lists height, blend weight and similarity for each face. Faces over 400 px
@@ -108,6 +124,8 @@ Leave on-screen text, slides, posters and signs as they are. Never retype, redra
 
 ## Crop rules
 
+For `crop_photo`, and `edit_photo` with `crop=true` or an `aspect`.
+
 - Every detected face stays inside, with about half a face height of room.
 - A lit screen is never cut further than the camera already cut it.
 - At least 45% of the picture is kept.
@@ -118,7 +136,7 @@ Leave on-screen text, slides, posters and signs as they are. Never retype, redra
 
 The rules only know about faces and broad areas. Check that the crop did not remove something
 that matters to the user: an object being handed over, a banner, a hand gesture. If it did, use
-`enhance_photo`, or `edit_photo` with `crop=false` or another aspect.
+the full-frame picture, which is always saved, or another aspect.
 
 ## Limits
 
