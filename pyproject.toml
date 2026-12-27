@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "photo-studio-mcp"
-version = "0.3.0"
+version = "0.3.1"
 description = "MCP server for professional area-aware photo editing and colour grading, with optional AI enhancement and auto-crop"
 readme = "README.md"
 license = "MIT"

@@ -77,8 +77,8 @@ halos: sharpen 0.15, clarity 0.12, grain 0.3, and output_scale is 1.
 |---|---|---|---|
 | wall_target | 0.77 | 0.4 to 0.95 | walls look too dull (up) or washed out (down) |
 | max_gain | 1.9 | 1 to 4 | limits how far a dark picture is brightened |
-| person_lift | 0.16 | -0.3 to 0.6 | people are too dark or too bright |
-| skin_lift | 0.10 | -0.3 to 0.5 | faces specifically |
+| person_lift | 0.09 | -0.3 to 0.6 | people are too dark or too bright |
+| skin_lift | 0.05 | -0.3 to 0.5 | faces specifically |
 | ceiling | -0.06 | -0.5 to 0.3 | ceiling draws the eye |
 | floor | -0.08 | -0.5 to 0.3 | floor draws the eye |
 | wb | 0.9 | 0 to 1 | lower it to keep a warm evening mood |
@@ -90,7 +90,7 @@ halos: sharpen 0.15, clarity 0.12, grain 0.3, and output_scale is 1.
 | contrast | 0.38 | -0.5 to 1 | flat or harsh tones |
 | vignette | 0.10 | 0 to 0.6 | corner darkening |
 | burn | 0.45 | 0 to 1.5 | background competes (up) or room looks gloomy (down) |
-| dodge | 0.40 | 0 to 1 | people do not stand out (up) or look lit from nowhere (down) |
+| dodge | 0.30 | 0 to 1 | people do not stand out (up) or look lit from nowhere (down) |
 | face_rescue | 0.7 | 0 to 1 | faces in shadow; does not even out complexions |
 | skin_even | 0.35 | 0 to 1 | blotchy, green or orange skin |
 | grade | 1.0 | 0 to 2 | strength of the look's colour |

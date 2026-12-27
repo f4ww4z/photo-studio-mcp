@@ -19,17 +19,17 @@ LOOKS = {
     "editorial": dict(
         about="magazine style: calm background, cool shadows, warm highlights",
         wheels=((235, 6), (62, 1.5), (76, 6)), fade=1.5,
-        settings=dict(wall_target=.77, burn=.6, dodge=.4, contrast=.45, vignette=.12,
+        settings=dict(wall_target=.77, burn=.6, dodge=.3, contrast=.45, vignette=.12,
                       chair_sat=.55, floor_sat=.5)),
     "warm": dict(
         about="friendly golden film look",
         wheels=((200, 2), (68, 4), (78, 10)), fade=3,
-        settings=dict(wall_target=.79, burn=.45, dodge=.4, contrast=.42, chair_sat=.55,
+        settings=dict(wall_target=.79, burn=.45, dodge=.3, contrast=.42, chair_sat=.55,
                       floor_sat=.6)),
     "cinematic": dict(
         about="teal shadows, amber highlights, deep background",
         wheels=((218, 11), (62, 2), (72, 10)), fade=2.5,
-        settings=dict(wall_target=.69, burn=.9, dodge=.5, contrast=.55, vignette=.22,
+        settings=dict(wall_target=.69, burn=.9, dodge=.4, contrast=.55, vignette=.22,
                       chair_sat=.45, floor_sat=.5)),
 }
 SKIN_HUE = 54.0       # Lab hue skin is nudged towards; lightness differences are left alone

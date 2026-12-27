@@ -7,10 +7,10 @@ import numpy as np
 from . import looks
 from .areas import AREAS
 
-DEFAULTS = dict(wall_target=.77, max_gain=1.9, person_lift=.16, skin_lift=.10, ceiling=-.06,
+DEFAULTS = dict(wall_target=.77, max_gain=1.9, person_lift=.09, skin_lift=.05, ceiling=-.06,
                 floor=-.08, wb=.9, chair_sat=.80, floor_sat=.82, vibrance=.14, clarity=.28,
                 sharpen=.55, contrast=.38, vignette=.10, warmth=0.0,
-                burn=.45, dodge=.4, face_rescue=.7, skin_even=.35, grade=1.0, grain=.5, output_scale=0)
+                burn=.45, dodge=.3, face_rescue=.7, skin_even=.35, grade=1.0, grain=.5, output_scale=0)
 # Without AI repair, sharpening also brings out JPEG blocks and halos, so it stays gentle, and the
 # picture keeps its size
 CLASSIC = dict(sharpen=.15, clarity=.12, grain=.3, output_scale=1)

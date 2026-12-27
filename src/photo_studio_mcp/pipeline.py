@@ -198,9 +198,9 @@ def recommend(stats: dict) -> tuple[dict, list[str]]:
         warnings.append("hardly any wall or ceiling: white balance and wall-based exposure "
                         "will not be applied")
     if stats["median_lightness"] > 65:
-        settings.update(person_lift=.08, skin_lift=.05, max_gain=1.2)
+        settings.update(person_lift=.05, skin_lift=.03, max_gain=1.2)
     elif stats["median_lightness"] < 30:
-        settings.update(person_lift=.22, max_gain=2.2)
+        settings.update(person_lift=.15, max_gain=2.2)
         warnings.append("very dark source: lifting it will show noise")
     if stats["clipped_fraction"] > .02:
         settings["contrast"] = .25
