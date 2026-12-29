@@ -4,7 +4,8 @@ An MCP server that improves photos of people and rooms on your own machine:
 
 - professional editing order: colour correction, exposure, dodge and burn, colour grade, output
   sharpening, each applied per area (walls, people, screens, furniture)
-- automatic dodge and burn: the background is darkened and people lifted, with soft masks
+- automatic dodge and burn: the background is darkened and people lifted, with masks that
+  follow each person's real outline (big photos are looked at again in close-ups)
 - five colour grading looks: editorial, natural, clean, warm, cinematic
 - **by default no AI model changes your picture and nothing is cropped**; AI only finds the people,
   walls and screens so that each area gets the right edit

@@ -24,6 +24,8 @@ class Photo:
     rgb: np.ndarray
     icc: bytes | None
     masks: dict | None = None
+    fine: dict | None = None    # masks refined around people; None if not needed
+    refined: bool = False
     faces: list | None = None
     clean: np.ndarray | None = None
     up: np.ndarray | None = None
@@ -77,6 +79,9 @@ def restore(photo: Photo, ai: bool = False) -> Photo:
     """Clean the picture up: with AI models (de-JPEG, denoise, upscale), or with classic noise
     reduction only, so that no network touches a pixel."""
     understand(photo)
+    if not photo.refined:
+        progress(f"{photo.path.name}: tracing people")
+        photo.fine, photo.refined = areas.refine(photo.rgb, photo.masks), True
     if photo.up is not None and photo.ai == ai:
         return photo
     photo.up, photo.ai = None, ai
@@ -241,7 +246,7 @@ def _enhance(photo: Photo, sharpen_faces: bool, settings: dict, look: str, ai: b
     timing = {"cleanup_s": round(time.perf_counter() - t, 2)}
     t = time.perf_counter()
     progress(f"{photo.path.name}: blending")
-    layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks)
+    layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks, photo.fine)
     people, report = layers.people, []
     if ai and sharpen_faces and photo.faces:
         progress(f"{photo.path.name}: sharpening {len(photo.faces)} face(s)")
@@ -288,7 +293,7 @@ def compare_looks(path: str, out: str | None = None, settings: dict | None = Non
     for look in looks.LOOKS:
         grade.validate_settings(settings, look, ai)
     photo = restore(load(path), ai)
-    layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks)
+    layers = grade.prepare(photo.rgb, photo.up, photo.lz, photo.masks, photo.fine)
     people = layers.people
     if ai:
         people, _ = faces.sharpen(layers, photo.rgb, photo.clean, photo.faces, photo.scale,

@@ -41,7 +41,8 @@ The server works in this order. Follow it too when you retune: fix the earliest 
    that place the people. The background is burned with distance from people, through a
    luminosity mask (bright walls, tables and ceilings go down, shadows stay open); people are
    dodged mostly in the midtones; faces lost in shadow are recovered. Masks are wide and soft.
-   If you can see the mask, it is too strong.
+   If you can see the mask, it is too strong. In photos over 2000 px the outlines of people are
+   found again in close-ups, so that light for people stops at their real edge.
 5. **Calm competing colours.** Loud blue chairs or carpets lose saturation and brightness.
 6. **Contrast**: a gentle S-curve; local contrast on fabric, little on skin and plain walls.
 7. **Colour grade** with shadow, midtone and highlight wheels. Set shadows and highlights first
@@ -145,7 +146,9 @@ the full-frame picture, which is always saved, or another aspect.
 - Motion blur and missed focus are not repaired.
 - Faces that the detector misses (turned away, heavily covered) are not protected by the crop
   rules.
-- Blown highlights stay blown.
+- Blown highlights stay blown. Rim light on hair, ears or a neck is lifted along with the person
+  and can end up too bright: lower `person_lift` and `dodge`.
+- Outlines are good, not perfect. Zoom in where skin meets a wall of the same colour.
 - Output is JPEG; camera metadata is not copied.
 
 ## Common mistakes

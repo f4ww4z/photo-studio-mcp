@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from . import looks
-from .areas import AREAS
+from .areas import AREAS, CELLS, TILE
 
 DEFAULTS = dict(wall_target=.77, max_gain=1.9, person_lift=.09, skin_lift=.05, ceiling=-.06,
                 floor=-.08, wb=.9, chair_sat=.80, floor_sat=.82, vibrance=.14, clarity=.28,
@@ -80,6 +80,67 @@ def guided(I, p, r, eps):
     return box(a, r) * I + box(b, r)
 
 
+def colour_guided(I, p, r, eps):
+    """Guided filter with a colour guide: also finds edges between equally bright colours, such
+    as a face in front of a wall. Returns (a, b); the result is (a * I).sum(-1) + b, so it can be
+    computed small and applied to a larger I."""
+    R, G, B = (I[..., c] for c in range(3))
+    mr, mg, mb, mp = (box(v, r) for v in (R, G, B, p))
+    rr, gg, bb = (box(v * v, r) - m * m + eps for v, m in ((R, mr), (G, mg), (B, mb)))
+    rg, rb, gb = box(R * G, r) - mr * mg, box(R * B, r) - mr * mb, box(G * B, r) - mg * mb
+    cr, cg, cb = (box(v * p, r) - m * mp for v, m in ((R, mr), (G, mg), (B, mb)))
+    # inverse of the symmetric 3x3 covariance matrix, written out
+    i00, i01, i02 = gg * bb - gb * gb, rb * gb - rg * bb, rg * gb - rb * gg
+    i11, i12, i22 = rr * bb - rb * rb, rb * rg - rr * gb, rr * gg - rg * rg
+    det = rr * i00 + rg * i01 + rb * i02
+    a = np.dstack([i00 * cr + i01 * cg + i02 * cb, i01 * cr + i11 * cg + i12 * cb,
+                   i02 * cr + i12 * cg + i22 * cb]) / np.maximum(det, eps ** 3)[..., None]
+    b = mp - a[..., 0] * mr - a[..., 1] * mg - a[..., 2] * mb
+    return box(a, r), box(b, r)
+
+
+def outline(picture: np.ndarray, person: np.ndarray, cell: float) -> np.ndarray:
+    """People mask at picture size that follows their real outline, so that light for people
+    neither spills onto the wall behind them nor misses an ear, nose or hand. `cell`: size of one cell of the
+    network behind the mask, as a fraction of the long side; that is how far off it can be."""
+    H, W = picture.shape[:2]
+    f = min(1.0, 3000 / max(H, W))
+    size = (round(W * f), round(H * f))
+    small = picture if f == 1 else cv2.resize(picture, size, interpolation=cv2.INTER_AREA)
+    p = cv2.resize(person.astype("f4"), size)
+    # a wide pass finds the edge, a narrow one sharpens it
+    for cells, eps in ((4, 4e-4), (1.5, 2e-4)):
+        a, b = colour_guided(small, p, max(2, round(cells * cell * max(size))), eps)
+        p = ((((a * small).sum(-1) + b) - .2) / .6).clip(0, 1)
+    if f < 1:
+        a, b = cv2.resize(a, (W, H)), cv2.resize(b, (W, H))
+    t = ((((a * picture).sum(-1) + b) - .25) / .5).clip(0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def behind_people(lettering: np.ndarray, person: np.ndarray) -> np.ndarray:
+    """Continue screens and boards up to the outline of whoever stands in front of them, and
+    leave the person out. Otherwise a rim of the board gets the colours of the wall. Screens and
+    boards are convex, so only gaps inside the convex hull of what was found are filled.
+    Someone who lies completely inside a board is a picture on it, and stays original."""
+    if not lettering.any():
+        return lettering
+    H, W = person.shape
+    r = max(5, round(.016 * max(H, W))) | 1
+    near = cv2.dilate((person > .05).astype("u1"), np.ones((r, r))) > 0
+    parts, _ = cv2.findContours((lettering > .5).astype("u1"), cv2.RETR_EXTERNAL,
+                                cv2.CHAIN_APPROX_SIMPLE)
+    board = np.zeros((H, W), "u1")
+    for part in parts:
+        cv2.fillConvexPoly(board, cv2.convexHull(part), 1)
+    n, label, stats, _ = cv2.connectedComponentsWithStats((person > .05).astype("u1"))
+    inside = np.bincount(label[board > 0], minlength=n) / stats[:, cv2.CC_STAT_AREA]
+    pictured = inside > .98
+    pictured[0] = False
+    person = np.where(pictured[label], 0, person)
+    return np.where(near & (board > 0), 1, lettering).astype("f4") * (1 - person)
+
+
 lin = lambda s: np.where(s <= .04045, s / 12.92, ((s + .055) / 1.055) ** 2.4).astype("f4")
 srgb = lambda l: np.where(l <= .0031308, l * 12.92,
                           1.055 * np.maximum(l, 1e-8) ** (1 / 2.4) - .055).astype("f4")
@@ -136,8 +197,10 @@ def leaked_wall(source: np.ndarray, masks: dict) -> np.ndarray:
     return grown & (plain > 0) & screen
 
 
-def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict) -> Layers:
-    """source: uint8 RGB at source size; up, lz: uint8 RGB at output size."""
+def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict,
+            fine: dict | None = None) -> Layers:
+    """source: uint8 RGB at source size; up, lz: uint8 RGB at output size. `fine`: the masks
+    refined around people (areas.refine), if there are any."""
     up, lz = up.astype("f4") / 255, lz.astype("f4") / 255
     H, W = up.shape[:2]
     g = lum(lz)
@@ -147,10 +210,15 @@ def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict) -> 
         masks = dict(masks, screen=np.where(leaked, 0, masks["screen"]),
                      wall=np.where(leaked, np.maximum(masks["wall"], 1 - masks["person"]),
                                    masks["wall"]))
-    M = {k: guided(g, cv2.resize(masks[k].astype("f4"), (W, H)), 8, 1e-4).clip(0, 1) for k in AREAS}
-    # tighten the people mask so their exposure lift does not glow onto the wall behind
-    t = ((M["person"] - .35) / .5).clip(0, 1)
-    M["person"] = t * t * (3 - 2 * t)
+        if fine:
+            leak = cv2.resize(leaked.astype("f4"), fine["wall"].shape[::-1]) > .5
+            fine = dict(fine, wall=np.where(leak, np.maximum(fine["wall"], 1 - fine["person"]),
+                                            fine["wall"]))
+    detail = dict(fine or masks, screen=masks["screen"])
+    M = {k: guided(g, cv2.resize(detail[k].astype("f4"), (W, H)), max(8, round(max(H, W) / 375)),
+                   1e-4).clip(0, 1) for k in AREAS}
+    M["person"] = person = outline(
+        lz, detail["person"], (TILE[0] / max(source.shape[:2]) if fine else 1) / CELLS)
     lettering = cv2.dilate((cv2.resize(masks["screen"].astype("f4"), (W, H)) > .3).astype("u1"),
                            np.ones((5, 5))).astype("f4")
     # blank boards carry no lettering: drop low-detail regions so they are graded like the wall
@@ -160,8 +228,19 @@ def prepare(source: np.ndarray, up: np.ndarray, lz: np.ndarray, masks: dict) -> 
         if (inner.size and inner.std() < .06) or (lbl == i).mean() < 5e-4:
             lettering[lbl == i] = 0
             M["screen"][lbl == i] = 0
-    lettering = cv2.GaussianBlur(lettering, (0, 0), 1.5)
-    person = M["person"]
+    lettering = behind_people(cv2.GaussianBlur(lettering, (0, 0), 1.5), person)
+    if leaked.any():  # wall is wall, also inside the hull of a screen
+        lettering = lettering * (1 - cv2.resize(leaked.astype("f4"), (W, H)))
+    # the other areas share what people leave free, so the wall reaches right up to them
+    M["screen"] = np.minimum(np.maximum(M["screen"], lettering), 1 - person)
+    rest = [k for k in AREAS if k not in ("person", "screen")]
+    share = (1 - person - M["screen"]).clip(0, 1) / (sum(M[k] for k in rest) + 1e-3)
+    reach = max(5, round(.02 * max(H, W))) | 1
+    near = cv2.dilate((person > .05).astype("f4"), np.ones((reach, reach)))
+    near = cv2.blur(near, (reach // 2 | 1,) * 2)  # no visible step where it ends
+    share = np.minimum(share, 1 + 19 * near)  # elsewhere, unnamed things stay unnamed
+    for k in rest:
+        M[k] = M[k] * share
     # Screens/lettering keep ONLY original pixels. Objects get no more AI detail than people:
     # furniture crisper than the faces makes the faces look blurred
     ppl = np.maximum(cv2.GaussianBlur(person, (0, 0), 4), person)[..., None]
